@@ -172,6 +172,11 @@ async function handleRegister(e){
     if(!response.ok)throw new Error(result.error||'Could not save your registration. Please try again.');
     // Remove any credential left by the older registration flow.
     sessionStorage.removeItem('fednicePendingLandlord');
+    if(result.pilotTrial){
+      await auth.signOut();
+      window.location.href='login.html?pilot=started';
+      return false;
+    }
     message.textContent='Registration saved. Continue to the secure payment page…';
     window.location.href='payment.html';
   } catch(error) {

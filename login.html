@@ -24,6 +24,7 @@
 <script>
 const FEDNICE_API_BASE = window.FEDNICE_API_BASE || '';
 const form=document.getElementById('loginForm'),message=document.getElementById('message'),button=document.getElementById('loginButton');
+if(new URLSearchParams(window.location.search).get('pilot')==='started') message.textContent='Your one-month pilot account is ready. Sign in; if asked, verify your email from the link in your inbox.';
 function friendlyLoginError(error,authenticated){
   const code=String(error?.code||'');
   if(['auth/invalid-credential','auth/user-not-found','auth/wrong-password','auth/invalid-email'].includes(code)) return 'Invalid login credentials. Check your email and password.';

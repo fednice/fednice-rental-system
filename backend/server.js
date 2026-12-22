@@ -7,6 +7,11 @@ const AfricaTalking = require('africastalking');
 const required = ['FIREBASE_SERVICE_ACCOUNT_JSON', 'OTP_SECRET', 'CORS_ORIGIN', 'AT_USERNAME', 'AT_API_KEY'];
 for (const key of required) if (!process.env[key]) throw new Error(`Missing required environment variable: ${key}`);
 
+// The pilot is invite-only. Add approved landlord emails to FEDNICE_PILOT_EMAILS
+// in Render; never enable free access from a browser-side flag.
+const pilotEmails = new Set(String(process.env.FEDNICE_PILOT_EMAILS || '').split(',').map(value => value.trim().toLowerCase()).filter(Boolean));
+const pilotTrialDays = Number(process.env.FEDNICE_PILOT_TRIAL_DAYS || 30);
+
 admin.initializeApp({ credential: admin.credential.cert(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON)) });
 const db = admin.firestore();
 const at = AfricaTalking({ username: process.env.AT_USERNAME, apiKey: process.env.AT_API_KEY });
@@ -276,7 +281,30 @@ app.post('/api/landlords/registration-intent', requireAuth, rateLimit({ windowMs
   if (!safeProfile.fullName || !safeProfile.idNo || !safeProfile.county || !safeProfile.constituency || !safeProfile.propertyName) return res.status(400).json({ error: 'Please complete all required landlord details.' });
   const landlordRef = db.collection('landlords').doc(req.user.uid);
   if ((await landlordRef.get()).exists) return res.status(409).json({ error: 'A landlord profile already exists for this account. Please sign in.' });
-  await db.collection('landlordRegistrationIntents').doc(req.user.uid).set({ ...safeProfile, updatedAt: admin.firestore.FieldValue.serverTimestamp() });
+  const intentRef = db.collection('landlordRegistrationIntents').doc(req.user.uid);
+  if (pilotEmails.has(email)) {
+    if (!Number.isInteger(pilotTrialDays) || pilotTrialDays < 1 || pilotTrialDays > 90) return res.status(503).json({ error: 'The pilot trial settings are unavailable. Please contact Fednice Solutions.' });
+    const now = Date.now();
+    let profileAlreadyExists = false;
+    await db.runTransaction(async transaction => {
+      const existing = await transaction.get(landlordRef);
+      if (existing.exists) { profileAlreadyExists = true; return; }
+      transaction.create(landlordRef, {
+        ...safeProfile,
+        subscriptionStatus: 'trial',
+        trialStartedAt: admin.firestore.Timestamp.fromMillis(now),
+        trialEndsAt: admin.firestore.Timestamp.fromMillis(now + pilotTrialDays * 24 * 60 * 60 * 1000),
+        emailVerificationRequired: true,
+        pilotTrial: true,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp()
+      });
+      transaction.delete(intentRef);
+    });
+    if (profileAlreadyExists) return res.status(409).json({ error: 'A landlord profile already exists for this account. Please sign in.' });
+    return res.json({ saved: true, pilotTrial: true, trialDays: pilotTrialDays });
+  }
+  await intentRef.set({ ...safeProfile, updatedAt: admin.firestore.FieldValue.serverTimestamp() });
   return res.json({ saved: true });
 }));
 
